@@ -5,7 +5,7 @@ import { ShoppingCart, LayoutDashboard, DollarSign, Users, Package, Trash2, Prin
 // --- CONEXIÓN ---
 const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY);
 
-export default function DondeManoloApp() {
+export default function RikaburguerApp() {
   const [user, setUser] = useState(null);
   const [view, setView] = useState('login');
   const [loading, setLoading] = useState(false);
@@ -28,7 +28,7 @@ export default function DondeManoloApp() {
   const [expenses, setExpenses] = useState([]); 
   const [staffList, setStaffList] = useState([]);
 
-  // Editor de Recetas
+  // Editor de Recetas y Platos
   const [invSubView, setInvSubView] = useState('insumos');
   const [selectedProductRecipe, setSelectedProductRecipe] = useState('');
   const [newRecipeEntry, setNewRecipeEntry] = useState({ ingredientId: '', quantity: '' });
@@ -54,13 +54,11 @@ export default function DondeManoloApp() {
   // Gastos
   const [newExpense, setNewExpense] = useState({ desc: '', amount: '', category: 'Otros', isStock: false, ingredientId: '', quantity: '' });
 
-  // --- SOLUCIÓN DEL BUG DE SINCRONIZACIÓN (STALE CLOSURE) ---
   const fetchOrdersRef = useRef();
   useEffect(() => {
       fetchOrdersRef.current = fetchOrders;
   });
   
-  // Ocultar alerta de versión después de 3 seg
   useEffect(() => {
     const timer = setTimeout(() => setShowVersionAlert(false), 3000);
     return () => clearTimeout(timer);
@@ -144,7 +142,6 @@ export default function DondeManoloApp() {
     }
   };
 
-  // --- GESTIÓN DE SESIÓN ---
   const handleOpenSession = async () => {
       const base = prompt("Ingrese Monto Base en Caja ($ Efectivo):", "0");
       if (base === null) return;
@@ -154,7 +151,6 @@ export default function DondeManoloApp() {
       setLoading(false);
   };
 
-  // --- GENERAR REPORTE (MODIFICADO) ---
   const generateReportData = async (session, isHistorical = false) => {
       setLoading(true);
       let sessionOrders = [];
@@ -202,7 +198,7 @@ export default function DondeManoloApp() {
       const report = {
           isGlobal: false,
           id: session.id,
-          tasa_calculo: tasa, // <-- TASA
+          tasa_calculo: tasa,
           opened_at: new Date(session.opened_at).toLocaleString(),
           closed_at: session.closed_at ? new Date(session.closed_at).toLocaleString() : 'EN CURSO',
           opened_by: session.opened_by,
@@ -219,7 +215,7 @@ export default function DondeManoloApp() {
                   ...p, 
                   client_info: ord ? ord.info : '?', 
                   created_by: ord ? ord.created_by : '?',
-                  items_detalle: ord ? ord.order_items : [] // <-- ITEMS DETALLE
+                  items_detalle: ord ? ord.order_items : []
               };
           })
       };
@@ -405,6 +401,29 @@ export default function DondeManoloApp() {
 
   const handleAddIngredient = async () => { const n = prompt("Nombre:"); if(n) { const u = prompt("Unidad:"); await supabase.from('ingredients').insert([{ name:n, unit:u, stock: 0 }]); loadData(); }};
   const handleDeleteIngredient = async (id) => { if (user.role !== 'owner') return; if (!confirm("¿Eliminar insumo?")) return; setLoading(true); await supabase.from('ingredients').delete().eq('id', id); loadData(); setLoading(false); };
+  
+  // FUNCIONES NUEVAS PARA GESTIONAR PLATOS DESDE LA VISUAL
+  const handleAddProduct = async () => { 
+      const n = prompt("Nombre del Plato:"); 
+      if(n) { 
+          const p = prompt("Precio en USD:"); 
+          if(p && !isNaN(p)) { 
+              setLoading(true);
+              await supabase.from('products').insert([{ name:n, price_usd: parseFloat(p) }]); 
+              loadData(); 
+              setLoading(false);
+          } 
+      }
+  };
+  const handleDeleteProduct = async (id) => { 
+      if (user.role !== 'owner') return; 
+      if (!confirm("¿Eliminar este plato del menú? Se perderá su receta.")) return; 
+      setLoading(true); 
+      await supabase.from('products').delete().eq('id', id); 
+      loadData(); 
+      setLoading(false); 
+  };
+
   const handleAddIngredientToRecipe = async () => { if (!selectedProductRecipe || !newRecipeEntry.ingredientId) return; setLoading(true); await supabase.from('recipes').insert([{ product_name: selectedProductRecipe, ingredient_id: newRecipeEntry.ingredientId, quantity: parseFloat(newRecipeEntry.quantity) }]); setNewRecipeEntry({ ingredientId: '', quantity: '' }); loadData(); setLoading(false); };
   const handleRemoveRecipeItem = async (id) => { if (confirm("¿Eliminar?")) { setLoading(true); await supabase.from('recipes').delete().eq('id', id); loadData(); setLoading(false); }};
   const login = async (pin) => {
@@ -458,7 +477,7 @@ export default function DondeManoloApp() {
   
   if (!user) return (
     <div className="min-h-screen bg-gray-900 flex flex-col items-center justify-center text-white">
-      <h1 className="text-4xl font-bold mb-8 text-yellow-500">DONDE MANOLO</h1>
+      <h1 className="text-4xl font-bold mb-8 text-yellow-500">RIKABURGUER</h1>
       <div className="grid grid-cols-2 gap-6 w-full max-w-md px-4">
         {['DUEÑO', 'GERENCIA', 'CAJA', 'MESERO'].map((role, idx) => (
           <button key={role} onClick={() => { const p = prompt(`PIN ${role}:`); if(p) login(p); }} className={`p-6 rounded-xl text-lg font-bold shadow-lg transform hover:scale-105 transition ${idx===0?'bg-yellow-600':idx===1?'bg-blue-600':idx===2?'bg-green-600':'bg-purple-600'}`}>🥩 {role}</button>
@@ -470,16 +489,15 @@ export default function DondeManoloApp() {
 
   return (
     <div className="min-h-screen pb-20 bg-gray-100 font-sans">
-      {/* ALERTA DE VERSION */}
       {showVersionAlert && (
         <div className="fixed top-0 left-0 w-full bg-green-500 text-white text-center p-2 font-bold z-[9999]">
-          VERSIÓN ACTUALIZADA V3 - CARGADA OK
+          SISTEMA RIKABURGUER V1 - CARGADO OK
         </div>
       )}
 
       <nav className="bg-gray-900 text-white p-4 flex justify-between items-center sticky top-0 z-50 shadow-lg no-print">
         <div className="flex flex-col">
-            <div className="font-bold text-lg text-yellow-400">MANOLO <span className="text-xs text-gray-400">({user.role})</span></div>
+            <div className="font-bold text-lg text-yellow-400">RIKABURGUER <span className="text-xs text-gray-400">({user.role})</span></div>
             <div className="text-xs flex items-center gap-1">
                 {currentSession ? <span className="text-green-400 flex items-center gap-1"><Unlock size={10}/> ABIERTO #{currentSession.id}</span> : <span className="text-red-500 flex items-center gap-1"><Lock size={10}/> CERRADO</span>}
             </div>
@@ -593,12 +611,12 @@ export default function DondeManoloApp() {
       {view === 'inventario' && (
             <div className="max-w-7xl mx-auto p-4 bg-white rounded shadow-lg">
                 <div className="flex justify-between items-center mb-6 no-print">
-                    <h2 className="text-2xl font-bold">Inventario</h2>
-                    <div className="flex gap-4"><button onClick={() => setInvSubView('insumos')} className={`font-bold ${invSubView==='insumos'?'text-yellow-600 border-b-2 border-yellow-600':''}`}>INSUMOS</button><button onClick={() => setInvSubView('recetas')} className={`font-bold ${invSubView==='recetas'?'text-yellow-600 border-b-2 border-yellow-600':''}`}>RECETAS</button></div>
+                    <h2 className="text-2xl font-bold">Inventario y Menú</h2>
+                    <div className="flex gap-4"><button onClick={() => setInvSubView('insumos')} className={`font-bold ${invSubView==='insumos'?'text-yellow-600 border-b-2 border-yellow-600':''}`}>INSUMOS</button><button onClick={() => setInvSubView('recetas')} className={`font-bold ${invSubView==='recetas'?'text-yellow-600 border-b-2 border-yellow-600':''}`}>PLATOS Y RECETAS</button></div>
                 </div>
                 {invSubView === 'insumos' ? (
                     <div className="overflow-x-auto">
-                        <div className="mb-4 flex justify-end"><button onClick={handleAddIngredient} className="bg-green-600 text-white px-3 py-1 rounded text-sm">+ Nuevo</button></div>
+                        <div className="mb-4 flex justify-end"><button onClick={handleAddIngredient} className="bg-green-600 text-white px-3 py-1 rounded text-sm">+ Nuevo Insumo</button></div>
                         <table className="w-full text-left">
                             <thead><tr className="bg-gray-100"><th className="p-2">Item</th><th className="p-2">Stock</th><th className="p-2">Und</th>{user.role === 'owner' && <th className="p-2 no-print">Acciones</th>}</tr></thead>
                             <tbody>{ingredients.map(ing => (
@@ -613,8 +631,20 @@ export default function DondeManoloApp() {
                     </div>
                 ) : (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        <div className="border-r pr-4 max-h-[60vh] overflow-y-auto">{products.map(p => (<button key={p.id} onClick={() => setSelectedProductRecipe(p.name)} className={`w-full text-left p-2 rounded text-sm ${selectedProductRecipe === p.name ? 'bg-blue-600 text-white' : 'hover:bg-gray-100'}`}>{p.name}</button>))}</div>
-                        <div className="md:col-span-2">{selectedProductRecipe ? (<><h3 className="font-bold mb-4">Receta: <span className="text-blue-600">{selectedProductRecipe}</span></h3><div className="bg-gray-50 p-2 rounded mb-4 flex gap-2"><select className="flex-1 border p-1" value={newRecipeEntry.ingredientId} onChange={e => setNewRecipeEntry({...newRecipeEntry, ingredientId: e.target.value})}>{ingredients.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select><input type="number" className="w-20 border p-1" value={newRecipeEntry.quantity} onChange={e => setNewRecipeEntry({...newRecipeEntry, quantity: e.target.value})} /><button onClick={handleAddIngredientToRecipe} className="bg-blue-600 text-white p-1 rounded"><PlusCircle/></button></div><table className="w-full text-sm"><tbody>{(recipes[selectedProductRecipe] || []).map(rItem => { const ing = ingredients.find(i => i.id === rItem.ingredientId); return (<tr key={rItem.id} className="border-b"><td className="py-2">{ing?.name}</td><td>{rItem.quantity} {ing?.unit}</td><td className="text-right"><button onClick={() => handleRemoveRecipeItem(rItem.id)} className="text-red-400"><Trash2 size={16}/></button></td></tr>) })}</tbody></table></>) : <div className="text-gray-400 italic">Selecciona un plato</div>}</div>
+                        <div className="border-r pr-4 max-h-[60vh] overflow-y-auto">
+                            {user.role === 'owner' && (
+                                <div className="mb-3">
+                                    <button onClick={handleAddProduct} className="w-full bg-green-600 text-white p-2 rounded text-sm font-bold shadow hover:bg-green-700">+ Crear Nuevo Plato</button>
+                                </div>
+                            )}
+                            {products.map(p => (
+                                <div key={p.id} className={`flex justify-between items-center w-full text-left p-2 rounded text-sm mb-1 ${selectedProductRecipe === p.name ? 'bg-blue-600 text-white' : 'hover:bg-gray-100 bg-gray-50'}`}>
+                                    <button onClick={() => setSelectedProductRecipe(p.name)} className="flex-1 text-left font-bold">{p.name} <span className={`ml-2 font-bold ${selectedProductRecipe === p.name ? 'text-blue-200' : 'text-green-600'}`}>${p.price_usd}</span></button>
+                                    {user.role === 'owner' && <button onClick={() => handleDeleteProduct(p.id)} className={`p-1 rounded ${selectedProductRecipe === p.name ? 'text-white hover:text-red-300' : 'text-red-500 hover:bg-red-100'}`}><Trash2 size={14}/></button>}
+                                </div>
+                            ))}
+                        </div>
+                        <div className="md:col-span-2">{selectedProductRecipe ? (<><h3 className="font-bold mb-4">Receta de: <span className="text-blue-600">{selectedProductRecipe}</span></h3><div className="bg-gray-50 p-2 rounded mb-4 flex gap-2"><select className="flex-1 border p-1" value={newRecipeEntry.ingredientId} onChange={e => setNewRecipeEntry({...newRecipeEntry, ingredientId: e.target.value})}>{ingredients.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select><input type="number" className="w-20 border p-1" value={newRecipeEntry.quantity} onChange={e => setNewRecipeEntry({...newRecipeEntry, quantity: e.target.value})} /><button onClick={handleAddIngredientToRecipe} className="bg-blue-600 text-white p-1 rounded"><PlusCircle/></button></div><table className="w-full text-sm"><tbody>{(recipes[selectedProductRecipe] || []).map(rItem => { const ing = ingredients.find(i => i.id === rItem.ingredientId); return (<tr key={rItem.id} className="border-b"><td className="py-2">{ing?.name}</td><td>{rItem.quantity} {ing?.unit}</td><td className="text-right"><button onClick={() => handleRemoveRecipeItem(rItem.id)} className="text-red-400"><Trash2 size={16}/></button></td></tr>) })}</tbody></table></>) : <div className="text-gray-400 italic">Selecciona un plato para ver o editar su receta</div>}</div>
                     </div>
                 )}
             </div>
@@ -735,8 +765,7 @@ export default function DondeManoloApp() {
 
       {lastOrderTicket && !closingData && (
         <div id="ticket-impresion">
-          <div className="ticket-centrado ticket-grande">DONDE MANOLO</div>
-          <div className="ticket-centrado">M&F</div>
+          <div className="ticket-centrado ticket-grande">RIKABURGUER</div>
           <div className="ticket-linea"></div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>{new Date().toLocaleDateString()}</span><span>{new Date().toLocaleTimeString()}</span></div>
           <div className="ticket-negrita" style={{ marginTop: '5px' }}>{lastOrderTicket.service_type}: {lastOrderTicket.info}</div>
@@ -753,7 +782,6 @@ export default function DondeManoloApp() {
         </div>
       )}
 
-    {/* --- DOCUMENTO DE CIERRE DETALLADO (V3 - CORREGIDO) --- */}
     {closingData && !closingData.isGlobal && (
         <div id="cierre-impresion" className="p-8 font-sans bg-white relative">
             <div className="no-print absolute top-0 right-0 p-4">
@@ -762,9 +790,8 @@ export default function DondeManoloApp() {
             
             <div className="border-b-2 border-black pb-4 mb-6 flex justify-between mt-8">
                 <div>
-                    <h1 className="text-3xl font-bold">REPORTE DETALLADO (V3)</h1>
-                    <p className="text-gray-600">Donde Manolo - Control de Caja</p>
-                    {/* TASA CAPTURADA */}
+                    <h1 className="text-3xl font-bold">REPORTE DETALLADO</h1>
+                    <p className="text-gray-600">Rikaburguer - Control de Caja</p>
                     <p className="text-sm font-bold mt-2 bg-yellow-100 inline-block px-2 border border-yellow-300">
                         Tasa de Cambio: {closingData.tasa_calculo} Bs/$
                     </p>
@@ -869,7 +896,7 @@ export default function DondeManoloApp() {
             </div>
             
             <div className="border-b-2 border-black pb-4 mb-6 flex justify-between mt-8">
-                <div><h1 className="text-3xl font-bold">REPORTE CONSOLIDADO GLOBAL</h1><p className="text-gray-600">Donde Manolo - Gerencia</p></div>
+                <div><h1 className="text-3xl font-bold">REPORTE CONSOLIDADO GLOBAL</h1><p className="text-gray-600">Rikaburguer - Gerencia</p></div>
                 <div className="text-right text-sm"><p><strong>Desde:</strong> {closingData.startDate}</p><p><strong>Hasta:</strong> {closingData.endDate}</p><p><strong>Turnos Auditados:</strong> {closingData.sessionsCount}</p></div>
             </div>
 
@@ -940,4 +967,4 @@ export default function DondeManoloApp() {
       `}</style>
     </div>
   );
-} 
+}
