@@ -403,19 +403,26 @@ export default function RikaburguerApp() {
   const handleDeleteIngredient = async (id) => { if (user.role !== 'owner') return; if (!confirm("¿Eliminar insumo?")) return; setLoading(true); await supabase.from('ingredients').delete().eq('id', id); loadData(); setLoading(false); };
   
   // FUNCIONES NUEVAS PARA GESTIONAR PLATOS DESDE LA VISUAL
-  const handleAddProduct = async () => { 
+ const handleAddProduct = async () => { 
       const n = prompt("Nombre del Plato:"); 
       if(n) { 
           const p = prompt("Precio en USD:"); 
           if(p && !isNaN(p)) { 
               setLoading(true);
-              await supabase.from('products').insert([{ name:n, price_usd: parseFloat(p) }]); 
-              loadData(); 
+              // Capturamos el error si llega a ocurrir
+              const { error } = await supabase.from('products').insert([{ name:n, price_usd: parseFloat(p) }]); 
+              
+              if (error) {
+                  alert("Error de Base de Datos: " + error.message);
+              } else {
+                  loadData(); // Solo recarga si fue exitoso
+              }
               setLoading(false);
-          } 
+          } else {
+              alert("Por favor ingrese un precio válido (solo números).");
+          }
       }
-  };
-  const handleDeleteProduct = async (id) => { 
+  };  const handleDeleteProduct = async (id) => { 
       if (user.role !== 'owner') return; 
       if (!confirm("¿Eliminar este plato del menú? Se perderá su receta.")) return; 
       setLoading(true); 
