@@ -33,13 +33,14 @@ export default function RikaburguerApp() {
   const [selectedProductRecipe, setSelectedProductRecipe] = useState('');
   const [newRecipeEntry, setNewRecipeEntry] = useState({ ingredientId: '', quantity: '' });
 
-  // Operativo
+  // Operativo y Combos
   const [cart, setCart] = useState([]);
   const [serviceInfo, setServiceInfo] = useState({ type: 'Mesa', val: '' });
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [lastOrderTicket, setLastOrderTicket] = useState(null);
   const [ticketType, setTicketType] = useState('full'); 
   const [closingData, setClosingData] = useState(null);
+  const [comboBuilder, setComboBuilder] = useState(null); // NUEVO ESTADO PARA COMBOS
 
   // Reporte Global
   const [globalReportDates, setGlobalReportDates] = useState({ start: '', end: '' });
@@ -287,33 +288,54 @@ export default function RikaburguerApp() {
       setCurrentSession(null);
   };
 
+  // --- LÓGICA DE ENVÍO DE ÓRDENES CON SOPORTE PARA COMBOS ---
   const sendOrder = async () => {
     if (!currentSession) return alert("?? CAJA CERRADA");
     if (processing || cart.length === 0 || !serviceInfo.val) return alert("Falta info");
     setProcessing(true); setLoading(true);
+    
     try {
         const total = cart.reduce((sum, item) => sum + item.price_usd, 0);
         const { data: order, error } = await supabase.from('orders').insert([{ total_usd: total, service_type: serviceInfo.type, info: serviceInfo.val, created_by: user.name, status: 'pendiente', session_id: currentSession.id }]).select().single();
         if (error) throw error;
-        const items = cart.map(i => ({ order_id: order.id, product_name: i.name, quantity: 1, price_at_time: i.price_usd, notes: i.notes || '' }));
-        await supabase.from('order_items').insert(items);
         
-        const inventoryUsage = {};
+        const itemsToInsert = [];
+        const inventoryUsage = {}; 
+
         for (let item of cart) {
-            const productRecipe = recipes[item.name];
-            if (productRecipe) { 
-                for (let ingItem of productRecipe) { 
-                    inventoryUsage[ingItem.ingredientId] = (inventoryUsage[ingItem.ingredientId] || 0) + ingItem.quantity;
-                } 
+            // Guardar el item principal (ya sea producto normal o el padre del combo)
+            itemsToInsert.push({ order_id: order.id, product_name: item.name, quantity: 1, price_at_time: item.price_usd, notes: item.notes || '' });
+            
+            // Deducción de receta del item principal (Si existe)
+            const pRecipe = recipes[item.name];
+            if (pRecipe) {
+                for (let ing of pRecipe) inventoryUsage[ing.ingredientId] = (inventoryUsage[ing.ingredientId] || 0) + ing.quantity;
+            }
+
+            // Si es un combo, guardar y procesar todos sus sub-items (hijos)
+            if (item.isCombo && item.children) {
+                for (let child of item.children) {
+                    itemsToInsert.push({ order_id: order.id, product_name: child.name, quantity: 1, price_at_time: 0, notes: `[COMBO] ${item.name}` });
+                    
+                    const cRecipe = recipes[child.name];
+                    if (cRecipe) {
+                        for (let ing of cRecipe) inventoryUsage[ing.ingredientId] = (inventoryUsage[ing.ingredientId] || 0) + ing.quantity;
+                    }
+                }
             }
         }
+
+        await supabase.from('order_items').insert(itemsToInsert);
+
+        // Actualizar inventario en Supabase
         for (const [ingId, qtyDeduct] of Object.entries(inventoryUsage)) {
             const { data: freshData } = await supabase.from('ingredients').select('stock').eq('id', ingId).single();
             if (freshData) {
                 await supabase.from('ingredients').update({ stock: parseFloat(freshData.stock) - qtyDeduct }).eq('id', ingId);
             }
         }
-        setTicketType('full'); setLastOrderTicket({ ...order, items: items }); 
+        
+        setTicketType('full'); setLastOrderTicket({ ...order, items: itemsToInsert }); 
         setCart([]); setServiceInfo({ type: 'Mesa', val: '' }); loadData();
         if(confirm("¿Imprimir Ticket de Comanda?")) { setTimeout(() => window.print(), 500); }
     } catch (e) { alert("Error: " + e.message); } finally { setProcessing(false); setLoading(false); }
@@ -402,27 +424,25 @@ export default function RikaburguerApp() {
   const handleAddIngredient = async () => { const n = prompt("Nombre:"); if(n) { const u = prompt("Unidad:"); await supabase.from('ingredients').insert([{ name:n, unit:u, stock: 0 }]); loadData(); }};
   const handleDeleteIngredient = async (id) => { if (user.role !== 'owner') return; if (!confirm("¿Eliminar insumo?")) return; setLoading(true); await supabase.from('ingredients').delete().eq('id', id); loadData(); setLoading(false); };
   
-  // FUNCIONES NUEVAS PARA GESTIONAR PLATOS DESDE LA VISUAL
- const handleAddProduct = async () => { 
+  const handleAddProduct = async () => { 
       const n = prompt("Nombre del Plato:"); 
       if(n) { 
           const p = prompt("Precio en USD:"); 
           if(p && !isNaN(p)) { 
               setLoading(true);
-              // Capturamos el error si llega a ocurrir
               const { error } = await supabase.from('products').insert([{ name:n, price_usd: parseFloat(p) }]); 
-              
               if (error) {
                   alert("Error de Base de Datos: " + error.message);
               } else {
-                  loadData(); // Solo recarga si fue exitoso
+                  loadData(); 
               }
               setLoading(false);
           } else {
               alert("Por favor ingrese un precio válido (solo números).");
           }
       }
-  };  const handleDeleteProduct = async (id) => { 
+  };
+  const handleDeleteProduct = async (id) => { 
       if (user.role !== 'owner') return; 
       if (!confirm("¿Eliminar este plato del menú? Se perderá su receta.")) return; 
       setLoading(true); 
@@ -443,6 +463,9 @@ export default function RikaburguerApp() {
 
   const handleAddItemToOrder = async (product) => { 
       if (!selectedOrder || processing) return;
+      if (product.name.toLowerCase().includes('combo')) {
+          alert("Aviso: Estás agregando un combo directamente desde Caja. No podrás seleccionar sus opciones internas para descontar inventario. Para armar combos completos, usa la pestaña de 'Pedidos'.");
+      }
       if (!confirm(`¿Agregar ${product.name}?`)) return;
       setProcessing(true); setLoading(true);
       try {
@@ -478,7 +501,16 @@ export default function RikaburguerApp() {
         } catch (e) { alert("Error: " + e.message); } finally { setProcessing(false); setLoading(false); }
   };
 
-  const addToCart = (product) => setCart(prev => [...prev, { ...product, tempId: Date.now() + Math.random() }]);
+  // --- LÓGICA DE AGREGAR AL CARRITO INTERCEPTANDO COMBOS ---
+  const addToCart = (product) => {
+      // Si el nombre del producto incluye la palabra "combo", lanzamos el constructor
+      if (product.name.toLowerCase().includes('combo')) {
+          setComboBuilder({ name: product.name, price: product.price_usd, children: [] });
+      } else {
+          setCart(prev => [...prev, { ...product, tempId: Date.now() + Math.random(), isCombo: false }]);
+      }
+  };
+
   const removeFromCart = (tempId) => setCart(prev => prev.filter(item => item.tempId !== tempId));
   const updateCartNote = (tempId, note) => setCart(prev => prev.map(item => item.tempId === tempId ? { ...item, notes: note } : item));
   
@@ -498,7 +530,7 @@ export default function RikaburguerApp() {
     <div className="min-h-screen pb-20 bg-gray-100 font-sans">
       {showVersionAlert && (
         <div className="fixed top-0 left-0 w-full bg-green-500 text-white text-center p-2 font-bold z-[9999]">
-          SISTEMA RIKABURGUER V1 - CARGADO OK
+          SISTEMA RIKABURGUER V1.5 (SOPORTE DE COMBOS) - CARGADO OK
         </div>
       )}
 
@@ -663,8 +695,10 @@ export default function RikaburguerApp() {
                   <h2 className="font-bold text-xl mb-4">Menú</h2>
                   <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
                       {products.map(p => (
-                          <div key={p.id} onClick={() => addToCart(p)} className="cursor-pointer border hover:border-yellow-500 p-4 rounded-lg bg-gray-50 hover:bg-yellow-50 transition transform hover:scale-105">
-                              <h3 className="font-bold text-gray-800">{p.name}</h3><p className="text-green-600 font-bold">${p.price_usd}</p>
+                          <div key={p.id} onClick={() => addToCart(p)} className={`cursor-pointer border p-4 rounded-lg transition transform hover:scale-105 ${p.name.toLowerCase().includes('combo') ? 'border-indigo-500 bg-indigo-50 hover:bg-indigo-100' : 'hover:border-yellow-500 bg-gray-50 hover:bg-yellow-50'}`}>
+                              <h3 className="font-bold text-gray-800">{p.name}</h3>
+                              <p className="text-green-600 font-bold">${p.price_usd}</p>
+                              {p.name.toLowerCase().includes('combo') && <span className="text-xs bg-indigo-200 text-indigo-800 px-2 py-1 rounded font-bold mt-2 inline-block">🎁 ARMAR</span>}
                           </div>
                       ))}
                   </div>
@@ -672,7 +706,25 @@ export default function RikaburguerApp() {
               <div className="bg-white p-4 rounded shadow-lg flex flex-col h-full">
                   <h2 className="font-bold text-xl mb-2">Comanda</h2>
                   <div className="flex gap-2 mb-4"><select className="border p-2 rounded" onChange={e => setServiceInfo({...serviceInfo, type: e.target.value})}><option>Mesa</option><option>Para Llevar</option><option>Delivery</option></select><input placeholder="Cliente/Mesa" className="border p-2 rounded w-full" onChange={e => setServiceInfo({...serviceInfo, val: e.target.value})} value={serviceInfo.val} /></div>
-                  <div className="flex-1 overflow-y-auto border-t py-2">{cart.map(item => (<div key={item.tempId} className="flex justify-between border-b py-2 text-sm"><div><span className="font-bold">{item.name}</span> <div className="text-xs text-gray-500">${item.price_usd}</div><input placeholder="Notas..." className="text-xs border-b w-full mt-1 bg-transparent" value={item.notes || ''} onChange={e => updateCartNote(item.tempId, e.target.value)} /></div><button onClick={() => removeFromCart(item.tempId)} className="text-red-500"><Trash2 size={16}/></button></div>))}</div>
+                  <div className="flex-1 overflow-y-auto border-t py-2">
+                      {cart.map(item => (
+                          <div key={item.tempId} className="flex justify-between border-b py-2 text-sm">
+                              <div className="w-full pr-2">
+                                  <span className="font-bold">{item.name}</span> 
+                                  <div className="text-xs text-gray-500">${item.price_usd}</div>
+                                  
+                                  {item.isCombo && item.children && (
+                                      <div className="mt-1 mb-1 border-l-2 border-yellow-500 pl-2">
+                                          {item.children.map((c, i) => <div key={i} className="text-xs text-blue-700">↳ {c.name}</div>)}
+                                      </div>
+                                  )}
+                                  
+                                  <input placeholder="Notas..." className="text-xs border-b w-full mt-1 bg-transparent" value={item.notes || ''} onChange={e => updateCartNote(item.tempId, e.target.value)} />
+                              </div>
+                              <button onClick={() => removeFromCart(item.tempId)} className="text-red-500"><Trash2 size={16}/></button>
+                          </div>
+                      ))}
+                  </div>
                   <div className="pt-4 border-t"><button onClick={sendOrder} disabled={!currentSession} className="w-full bg-green-600 text-white py-3 rounded-lg font-bold text-lg disabled:bg-gray-400">{!currentSession ? 'CAJA CERRADA' : 'ENVIAR A COCINA'}</button></div>
               </div>
           </div>
@@ -683,7 +735,7 @@ export default function RikaburguerApp() {
               {orders.filter(o => o.status === 'pendiente').map(o => (
                   <div key={o.id} className="bg-white rounded-lg shadow-md overflow-hidden border-l-8 border-yellow-500">
                       <div className="bg-yellow-50 p-3 border-b border-yellow-100 flex justify-between items-center"><span className="font-bold text-lg text-gray-800">{o.service_type}</span><span className="text-sm font-bold bg-white px-2 rounded border">{o.info}</span></div>
-                      <div className="p-4"><ul className="space-y-3">{o.order_items.map(item => (<li key={item.id} className="text-gray-800 leading-tight"><div className="font-bold text-lg">• {item.product_name}</div>{item.notes && <div className="text-red-600 text-sm bg-red-50 p-1 rounded mt-1">?? {item.notes}</div>}</li>))}</ul></div>
+                      <div className="p-4"><ul className="space-y-3">{o.order_items.map(item => (<li key={item.id} className="text-gray-800 leading-tight"><div className={`font-bold ${item.product_name.startsWith('↳') ? 'text-md ml-4 text-blue-800' : 'text-lg'}`}>• {item.product_name}</div>{item.notes && <div className="text-red-600 text-sm bg-red-50 p-1 rounded mt-1">?? {item.notes}</div>}</li>))}</ul></div>
                       <div className="flex">
                          <button onClick={async () => { await supabase.from('orders').update({status:'listo'}).eq('id', o.id); fetchOrders(); }} className="flex-1 bg-green-600 text-white font-bold py-3 hover:bg-green-700">MARCAR LISTO ?</button>
                          <button onClick={() => { setTicketType('full'); setLastOrderTicket(o); setTimeout(()=>window.print(), 200); }} className="bg-gray-700 text-white px-4"><Printer size={20}/></button>
@@ -756,6 +808,63 @@ export default function RikaburguerApp() {
                       )}
                   </div>
               )}
+          </div>
+      )}
+
+      {/* MODAL PARA CONSTRUIR EL COMBO */}
+      {comboBuilder && (
+          <div className="fixed inset-0 bg-black bg-opacity-80 z-[100] flex items-center justify-center p-4 no-print">
+              <div className="bg-white rounded-lg shadow-xl w-full max-w-3xl flex flex-col h-[80vh]">
+                  <div className="p-4 border-b flex justify-between items-center bg-indigo-600 text-white rounded-t-lg">
+                      <h2 className="font-bold text-xl">Configurar: {comboBuilder.name}</h2>
+                      <button onClick={() => setComboBuilder(null)} className="hover:text-red-200"><XCircle size={24}/></button>
+                  </div>
+                  <div className="flex-1 overflow-y-auto p-4 flex flex-col md:flex-row gap-4">
+                      <div className="w-full md:w-1/2 md:border-r pr-4">
+                          <h3 className="font-bold mb-3 text-gray-700">1. Seleccionar productos (Opciones)</h3>
+                          <div className="grid grid-cols-2 gap-2 h-64 md:h-auto overflow-y-auto">
+                              {products.filter(p => !p.name.toLowerCase().includes('combo')).map(p => (
+                                  <button key={p.id} onClick={() => setComboBuilder(prev => ({...prev, children: [...prev.children, p]}))} className="p-2 border rounded hover:bg-yellow-50 hover:border-yellow-500 text-left text-sm transition">
+                                      <div className="font-bold">{p.name}</div>
+                                  </button>
+                              ))}
+                          </div>
+                      </div>
+                      <div className="w-full md:w-1/2">
+                          <h3 className="font-bold mb-3 text-gray-700">2. Contenido del Combo</h3>
+                          {comboBuilder.children.length === 0 ? <p className="text-gray-400 text-sm italic">Haz clic en los productos de la izquierda para agregarlos al combo. Esto descontará los insumos del inventario.</p> : (
+                              <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-2">
+                                  {comboBuilder.children.map((child, idx) => (
+                                      <div key={idx} className="flex justify-between items-center p-2 bg-blue-50 border border-blue-100 rounded text-sm">
+                                          <span className="font-bold text-blue-900">{child.name}</span>
+                                          <button onClick={() => {
+                                              const newChildren = [...comboBuilder.children];
+                                              newChildren.splice(idx, 1);
+                                              setComboBuilder(prev => ({...prev, children: newChildren}));
+                                          }} className="text-red-500 hover:bg-red-100 p-1 rounded"><Trash2 size={16}/></button>
+                                      </div>
+                                  ))}
+                              </div>
+                          )}
+                      </div>
+                  </div>
+                  <div className="p-4 border-t bg-gray-50 flex justify-end gap-2">
+                      <button onClick={() => setComboBuilder(null)} className="px-6 py-2 bg-gray-300 rounded font-bold hover:bg-gray-400">Cancelar</button>
+                      <button onClick={() => {
+                          if (comboBuilder.children.length === 0 && !confirm("¿Agregar este combo sin productos internos? No descontará inventario de comida.")) return;
+                          setCart(prev => [...prev, {
+                              name: comboBuilder.name,
+                              price_usd: comboBuilder.price,
+                              tempId: Date.now() + Math.random(),
+                              isCombo: true,
+                              children: comboBuilder.children
+                          }]);
+                          setComboBuilder(null);
+                      }} className="px-6 py-2 bg-green-600 text-white rounded font-bold hover:bg-green-700 shadow">
+                          Añadir a Comanda
+                      </button>
+                  </div>
+              </div>
           </div>
       )}
 
