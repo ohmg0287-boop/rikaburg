@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { ShoppingCart, LayoutDashboard, DollarSign, Users, Package, Trash2, Printer, LogOut, Edit3, TrendingDown, TrendingUp, PlusCircle, Save, FileText, Search, XCircle, Lock, Unlock, Calendar, Eye, Bike, Coins, CreditCard, Layers, Plus, Minus, Clock, AlertTriangle, ClipboardList } from 'lucide-react';
 import MermasModule from './MermasModule';
 import NominaModule, { ClockModal } from './NominaModule';
-
+ 
 // --- CONEXIÓN ---
 const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY);
 
