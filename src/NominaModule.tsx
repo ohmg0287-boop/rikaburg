@@ -1,7 +1,7 @@
 // @ts-nocheck
 import React, { useState, useEffect } from 'react';
 import { Users, Clock, AlertTriangle, DollarSign, Settings, PlusCircle, Edit3, Trash2, Printer, CheckCircle, XCircle } from 'lucide-react';
-
+ 
 const getTodayLocal = () => {
   const d = new Date();
   const y = d.getFullYear();
